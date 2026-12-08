@@ -6,8 +6,8 @@
 
 static int wait_for_key(void)
 {
-    if (fputs("--- нажмите любую клавишу для продолжения ---\n", stdout) == EOF ||
-        fflush(stdout) == EOF)
+    if (fflush(stdout) == EOF ||
+        fputs("Нажмите любую клавишу\n", stderr) == EOF)
         return -1;
 
     const int terminal = isatty(STDIN_FILENO);
@@ -41,9 +41,11 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    int n = atoi(argv[2]);
-    if (n < 0) {
-        fprintf(stderr, "N должно быть >= 0\n");
+    char *end;
+    errno = 0;
+    long n = strtol(argv[2], &end, 10);
+    if (errno != 0 || end == argv[2] || *end != '\0' || n < 0) {
+        fprintf(stderr, "N должно быть целым числом >= 0\n");
         return 1;
     }
 
@@ -59,28 +61,33 @@ int main(int argc, char *argv[])
     }
 
     int c;
-    int lines = 0;
+    long lines = 0;
     while ((c = fgetc(f)) != EOF) {
+        if (n > 0 && lines == n) {
+            if (wait_for_key() == -1) {
+                perror("Ошибка ожидания клавиши");
+                fclose(f);
+                return 1;
+            }
+            lines = 0;
+        }
         if (putc(c, stdout) == EOF) {
             perror("Ошибка записи");
             fclose(f);
             return 1;
         }
-        if (c == '\n' && n > 0) {
+        if (c == '\n' && n > 0)
             lines++;
-            if (lines == n) {
-                lines = 0;
-                if (wait_for_key() == -1) {
-                    perror("Ошибка ожидания клавиши");
-                    fclose(f);
-                    return 1;
-                }
-            }
-        }
     }
 
     if (ferror(f)) {
         perror("Ошибка чтения файла");
+        fclose(f);
+        return 1;
+    }
+
+    if (fflush(stdout) == EOF) {
+        perror("Ошибка записи");
         fclose(f);
         return 1;
     }
