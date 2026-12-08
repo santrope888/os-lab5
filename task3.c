@@ -1,5 +1,38 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <termios.h>
+#include <unistd.h>
+
+static int wait_for_key(void)
+{
+    if (fputs("--- нажмите любую клавишу для продолжения ---\n", stdout) == EOF ||
+        fflush(stdout) == EOF)
+        return -1;
+
+    const int terminal = isatty(STDIN_FILENO);
+    struct termios original;
+
+    if (terminal) {
+        if (tcgetattr(STDIN_FILENO, &original) == -1)
+            return -1;
+
+        struct termios input = original;
+        input.c_lflag &= ~(ICANON | ECHO | ISIG | IEXTEN);
+        input.c_iflag &= ~IXON;
+        input.c_cc[VMIN] = 1;
+        input.c_cc[VTIME] = 0;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &input) == -1)
+            return -1;
+    }
+
+    int result = getc(stdin) == EOF && ferror(stdin) ? -1 : 0;
+    int saved_errno = errno;
+    if (terminal && tcsetattr(STDIN_FILENO, TCSAFLUSH, &original) == -1)
+        return -1;
+    errno = saved_errno;
+    return result;
+}
 
 int main(int argc, char *argv[])
 {
@@ -11,6 +44,11 @@ int main(int argc, char *argv[])
     int n = atoi(argv[2]);
     if (n < 0) {
         fprintf(stderr, "N должно быть >= 0\n");
+        return 1;
+    }
+
+    if (n > 0 && setvbuf(stdin, NULL, _IONBF, 0) != 0) {
+        fputs("Ошибка настройки ввода\n", stderr);
         return 1;
     }
 
@@ -32,8 +70,11 @@ int main(int argc, char *argv[])
             lines++;
             if (lines == n) {
                 lines = 0;
-                printf("--- нажмите Enter для продолжения ---");
-                getc(stdin);
+                if (wait_for_key() == -1) {
+                    perror("Ошибка ожидания клавиши");
+                    fclose(f);
+                    return 1;
+                }
             }
         }
     }

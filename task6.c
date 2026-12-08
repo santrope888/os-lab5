@@ -1,3 +1,5 @@
+#define _GNU_SOURCE
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -5,27 +7,46 @@
 #include <limits.h>
 #include <time.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 
 int dirs = 0;
 int files = 0;
 int found = 0;
 
-void print_info(const char *path, const char *name, struct stat *st)
+void print_info(const char *path, const char *name, const struct stat *st)
 {
     char full[PATH_MAX];
-    char date[64];
 
     if (realpath(path, full) == NULL)
         strcpy(full, path);
 
-    strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", localtime(&st->st_ctime));
+    const char *creation_time = "недоступна";
+#ifdef STATX_BTIME
+    char date[64];
+    struct statx info;
+    const unsigned int mask = STATX_BTIME | STATX_INO;
+    if (statx(AT_FDCWD, path, AT_SYMLINK_NOFOLLOW, mask, &info) == 0 &&
+        (info.stx_mask & mask) == mask &&
+        info.stx_ino == st->st_ino &&
+        info.stx_dev_major == major(st->st_dev) &&
+        info.stx_dev_minor == minor(st->st_dev)) {
+        time_t seconds = (time_t)info.stx_btime.tv_sec;
+        if (seconds == info.stx_btime.tv_sec) {
+            struct tm *local = localtime(&seconds);
+            if (local != NULL &&
+                strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", local) != 0)
+                creation_time = date;
+        }
+    }
+#endif
 
     printf("Полный путь: %s\n", full);
     printf("Имя файла:   %s\n", name);
     printf("Размер:      %ld байт\n", (long)st->st_size);
-    printf("Дата:        %s\n", date);
+    printf("Дата создания: %s\n", creation_time);
     printf("Права:       %04o\n", st->st_mode & 07777);
     printf("Inode:       %lu\n\n", (unsigned long)st->st_ino);
 }
